@@ -1,24 +1,46 @@
-#include "early/skip_intro.hpp"
+#include "early/launch.hpp"
 
 #include <string>
 
 #include <Windows.h>
 
 #include "logger.hpp"
+#include "dlss/backend.hpp"
 
 namespace {
     using RunGame = bool (*)(HINSTANCE, const char *);
-    RunGame runGame;
-    bool    launch(HINSTANCE instance, const char *arguments) {
+    RunGame  runGame;
+    bool     skipIntro;
+    unsigned jobThreads;
+    bool     launch(HINSTANCE instance, const char *arguments) {
         // Only Dunia should see this switch, not the launcher or other plugins.
         std::string options = arguments ? arguments : "";
-        if ((" " + options + " ").find(" -skipintro ") == std::string::npos)
+        if (skipIntro && (" " + options + " ").find(" -skipintro ") == std::string::npos) {
             options += " -skipintro";
-        log::get()->info("SkipIntro: calling RunGame with -skipintro");
-        return runGame(instance, options.c_str());
+            log::get()->info("SkipIntro: calling RunGame with -skipintro");
+        }
+        // Dunia builds a fixed-size descriptor array before starting its workers.
+        // Its native parser subtracts the request from the logical processor count.
+        // Never exceed that count or overwrite an explicit launch argument.
+        if (jobThreads) {
+            SYSTEM_INFO system {};
+            GetSystemInfo(&system);
+            if (options.find("-threadcount=") != std::string::npos) {
+                log::get()->info("JobThreads: keeping explicit -threadcount argument");
+            } else if (jobThreads >= system.dwNumberOfProcessors) {
+                log::get()->info("JobThreads: keeping native count on {} logical processors",
+                                 system.dwNumberOfProcessors);
+            } else {
+                options += " -threadcount=" + std::to_string(jobThreads);
+                log::get()->info("JobThreads: requesting {} scheduler workers", jobThreads);
+            }
+        }
+        const bool result = runGame(instance, options.c_str());
+        fc4::dlss::stop();
+        return result;
     }
 
-    bool installIntro() {
+    bool installRunGame() {
         // Replace the launcher's imported function pointer, not FC64's entry code.
         auto base = reinterpret_cast<BYTE *>(GetModuleHandleW(nullptr));
         auto nt   = reinterpret_cast<IMAGE_NT_HEADERS *>(
@@ -54,9 +76,11 @@ namespace {
     }
 } // namespace
 
-void InstallSkipIntro() {
-    if (installIntro())
-        log::get()->debug("SkipIntro: hooked RunGame import");
+void InstallLaunchOptions(bool skip, unsigned workers) {
+    skipIntro  = skip;
+    jobThreads = workers;
+    if (installRunGame())
+        log::get()->debug("Launch: hooked RunGame import");
     else
-        log::get()->warn("SkipIntro: RunGame import unavailable");
+        log::get()->warn("Launch: RunGame import unavailable");
 }

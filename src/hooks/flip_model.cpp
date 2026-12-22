@@ -4,13 +4,12 @@
 #include <dxgi1_5.h>
 #include <intrin.h>
 #include <mutex>
-#include <utility>
 #include <wrl/client.h>
 #include <wrl/implements.h>
 
 #include <windows.h>
 
-#include <safetyhook/inline_hook.hpp>
+#include "graphics_hook.hpp"
 
 #include "logger.hpp"
 
@@ -83,34 +82,7 @@ namespace {
         return chain->GetPrivateData(chainKey, &size, &state) == S_OK && size == sizeof(state);
     }
 
-    template<auto detour>
-    bool Hook(void *target, decltype(detour) &original, const char *name) {
-        static std::mutex             mutex;
-        static safetyhook::InlineHook hook;
-        static void                  *installed = nullptr;
-        const std::lock_guard         guard(mutex);
-        if (installed)
-            return installed == target;
-        auto result = safetyhook::InlineHook::create(target,
-                                                     reinterpret_cast<void *>(detour),
-                                                     safetyhook::InlineHook::StartDisabled);
-        if (!result) {
-            log::get()->error("FlipModel: failed to create {} hook", name);
-            return false;
-        }
-        // Publish the trampoline before another thread can enter the detour.
-        hook     = std::move(*result);
-        original = hook.original<decltype(detour)>();
-        if (!hook.enable()) {
-            hook.reset();
-            original = nullptr;
-            log::get()->error("FlipModel: failed to enable {} hook", name);
-            return false;
-        }
-        installed = target;
-        log::get()->debug("FlipModel: hooked {} ({})", name, target);
-        return true;
-    }
+    using graphics::Hook;
 
     // Dunia reuses GetDesc when rebuilding presentation after the legal screens.
     // Keep its logical description separate from DXGI's actual flip buffers.

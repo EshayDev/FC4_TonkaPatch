@@ -25,6 +25,8 @@ include(cmake/deps/safetyhook.cmake)
 
 include(cmake/deps/mINI.cmake)
 include(cmake/deps/spdlog.cmake)
+include(cmake/deps/dlss.cmake)
+include(cmake/deps/streamline.cmake)
 
 # ---- Generated version info -------------------------------------------------
 
@@ -45,6 +47,12 @@ target_compile_options(${PROJECT_NAME} PRIVATE /W4 $<$<BOOL:${TONKAPATCH_WERROR}
 target_link_options(${PROJECT_NAME} PRIVATE /ENTRY:patch_dll_entry)
 target_link_libraries(${PROJECT_NAME} PRIVATE safetyhook mINI spdlog::spdlog_header_only dxgi d3d11 user32 advapi32)
 
+target_link_libraries(${PROJECT_NAME} PRIVATE comctl32 gdi32)
+include(cmake/deps/fc4_dlss.cmake)
+include(cmake/deps/fidelityfx.cmake)
+include(cmake/deps/xess.cmake)
+target_link_libraries(${PROJECT_NAME} PRIVATE FidelityFX::Headers)
+
 set(config "${PROJECT_NAME}.ini")
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/${config}"
@@ -52,3 +60,12 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 install(FILES "$<TARGET_FILE:${PROJECT_NAME}>" DESTINATION .)
 install(FILES "${config}" DESTINATION . RENAME "${PROJECT_NAME}.ini")
 install(DIRECTORY licenses DESTINATION .)
+install(FILES "${DLSS_RUNTIME_DLL}" DESTINATION .)
+install(FILES "${FFX_RUNTIME_DLL}" "${XESS_DIR}/bin/libxess.dll"
+    "${XESS_DIR}/bin/libxell.dll" "${XESS_DIR}/bin/libxess_fg.dll" DESTINATION .)
+set(FC4_FRAMEGEN_RUNTIME "" CACHE PATH "Streamline SDK bin/x64 folder for optional Frame Generation")
+if(FC4_FRAMEGEN_RUNTIME)
+    foreach(dll sl.interposer sl.common sl.dlss_g sl.reflex sl.pcl nvngx_dlssg)
+        install(FILES "${FC4_FRAMEGEN_RUNTIME}/${dll}.dll" DESTINATION streamline)
+    endforeach()
+endif()
