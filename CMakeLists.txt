@@ -48,10 +48,11 @@ target_link_options(${PROJECT_NAME} PRIVATE /ENTRY:patch_dll_entry)
 target_link_libraries(${PROJECT_NAME} PRIVATE safetyhook mINI spdlog::spdlog_header_only dxgi d3d11 user32 advapi32)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE comctl32 gdi32)
-include(cmake/deps/fc4_dlss.cmake)
+include(cmake/deps/fc4_rendering.cmake)
 include(cmake/deps/fidelityfx.cmake)
+include(cmake/deps/antilag.cmake)
 include(cmake/deps/xess.cmake)
-target_link_libraries(${PROJECT_NAME} PRIVATE FidelityFX::Headers)
+target_link_libraries(${PROJECT_NAME} PRIVATE FidelityFX::Headers AntiLag2::Headers)
 
 set(config "${PROJECT_NAME}.ini")
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

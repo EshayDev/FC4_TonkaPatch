@@ -5,7 +5,7 @@
 #include <Windows.h>
 
 #include "logger.hpp"
-#include "dlss/backend.hpp"
+#include "rendering/backend.hpp"
 
 namespace {
     using RunGame = bool (*)(HINSTANCE, const char *);
@@ -36,7 +36,7 @@ namespace {
             }
         }
         const bool result = runGame(instance, options.c_str());
-        fc4::dlss::stop();
+        fc4::rendering::stop();
         return result;
     }
 

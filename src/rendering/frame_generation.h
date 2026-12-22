@@ -22,6 +22,9 @@ void frame_generation_preload();
 bool frame_generation_loading();
 void frame_generation_offer_device(IDXGISwapChain* chain);
 bool frame_generation_load(IDXGIAdapter* graphics_card);
+bool fsr_reflex_load(IDXGIAdapter* adapter);
+bool fsr_reflex_attach(ID3D12Device* device);
+bool fsr_reflex_start();
 
 // Streamline gives us stand-ins for two DirectX objects. What is created through them
 // passes through Streamline, so that it can add its pictures.

@@ -150,7 +150,7 @@ static bool is_game_swap_chain(IDXGISwapChain* swap_chain)
     if (!is_game_window(description.OutputWindow)) return false;
     // Let the game finish setting up DirectX without blocking InitializeASI or Present.
     static const ULONGLONG ready_at = GetTickCount64() + 3000;
-    if (settings.frame_method == 1 && frame_generation_loading())
+    if (frame_generation_loading())
     {
         frame_generation_offer_device(swap_chain);
         return false;

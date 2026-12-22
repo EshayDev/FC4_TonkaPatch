@@ -6,6 +6,7 @@
 #include "common.h"
 
 void dx12_preload(ID3D11Device* device);
+void dx12_stop_fsr();
 
 typedef HRESULT (STDMETHODCALLTYPE* PresentFunction)(IDXGISwapChain*, UINT sync_interval, UINT flags);
 

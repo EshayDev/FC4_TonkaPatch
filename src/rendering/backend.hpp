@@ -1,6 +1,6 @@
 #pragma once
 
-namespace fc4::dlss {
+namespace fc4::rendering {
     struct Options {
         int method = 0;           // 0 = off, 1 = DLSS, 2 = FSR, 3 = XeSS
         int frame_method = 0;     // independent of the upscaler

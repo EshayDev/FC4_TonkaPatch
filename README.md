@@ -35,6 +35,9 @@ cmake --install build/x64 --config Release --prefix out
 
 - [PlayDay](https://github.com/playday3008) for [PatchFix](https://github.com/playday3008/PatchFix).
 - [s1910238061](https://github.com/s1910238061) for [FarCry4-DLSS](https://github.com/s1910238061/FarCry4-DLSS).
+- [AMD](https://github.com/GPUOpen-LibrariesAndSDKs) for the [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and [Anti-Lag 2 SDK](https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK).
+- [Intel](https://github.com/intel) for the [XeSS SDK](https://github.com/intel/xess).
+- [NVIDIA](https://github.com/NVIDIA) for the [DLSS SDK](https://github.com/NVIDIA/DLSS) and [Streamline](https://github.com/NVIDIA-RTX/Streamline).
 - [ThirteenAG](https://github.com/ThirteenAG) for [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader)
 - [cursey](https://github.com/cursey) for [safetyhook](https://github.com/cursey/safetyhook).
 - [metayeti](https://github.com/metayeti) for [mINI](https://github.com/metayeti/mINI).

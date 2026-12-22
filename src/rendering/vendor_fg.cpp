@@ -1,9 +1,11 @@
 #include "vendor_fg.h"
+#include "antilag.hpp"
 #include "log.h"
 
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 #include <ffx_api/dx12/ffx_api_dx12.h>
 #include <ffx_api/ffx_api_loader.h>
 #include <ffx_api/ffx_framegeneration.h>
@@ -44,6 +46,111 @@ namespace
     uint32_t id {};
     bool enabled {}, failed {}, reset {}, hudless {};
     double previous {};
+    HWND game_window {};
+    HMONITOR display_monitor {};
+    float base_cap {};
+
+    // Streamline doesn't see FSR's interpolated presents. Round the VRR
+    // output limit first so odd limits (171 FPS) retain the half frame.
+    auto base_rate(double hz) -> float {
+        return static_cast<float>(std::round(hz - 0.00028 * hz * hz) * 0.5);
+    }
+
+    auto display_cap(HMONITOR monitor) -> float {
+        MONITORINFOEXW info {};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(monitor, &info))
+            return 0.0F;
+
+        // EnumDisplaySettings truncates fractional rates (e.g. 179.98 Hz).
+        UINT32 count {}, modes {};
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &count, &modes) == ERROR_SUCCESS) {
+            std::vector<DISPLAYCONFIG_PATH_INFO> paths(count);
+            std::vector<DISPLAYCONFIG_MODE_INFO> config(modes);
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &count, paths.data(), &modes,
+                                   config.data(), nullptr) == ERROR_SUCCESS) {
+                paths.resize(count);
+                for (const auto &path : paths) {
+                    DISPLAYCONFIG_SOURCE_DEVICE_NAME name {};
+                    name.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(name),
+                                   path.sourceInfo.adapterId, path.sourceInfo.id};
+                    const auto rate = path.targetInfo.refreshRate;
+                    if (rate.Denominator && rate.Numerator &&
+                        DisplayConfigGetDeviceInfo(&name.header) == ERROR_SUCCESS &&
+                        wcscmp(name.viewGdiDeviceName, info.szDevice) == 0)
+                        return base_rate(static_cast<double>(rate.Numerator) /
+                                         rate.Denominator);
+                }
+            }
+        }
+        DEVMODEW mode {};
+        mode.dmSize = sizeof(mode);
+        return EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)
+                   ? base_rate(mode.dmDisplayFrequency)
+                   : 0.0F;
+    }
+
+    // Holds the start of each real frame to an even rhythm. A late frame starts
+    // a new rhythm instead of being caught up on: bunched frames would push
+    // the doubled output into V-Sync.
+    void hold_to(float fps) {
+        static double next = 0.0;
+        if (!(fps > 1.0F)) {
+            next = 0.0;
+            return;
+        }
+        const double t0     = time_in_ms();
+        const double period = 1000.0 / static_cast<double>(fps);
+        if (t0 >= next) {
+            next = t0 + period;
+            return;
+        }
+        static HANDLE timer = CreateWaitableTimerExW(nullptr,
+                                                     nullptr,
+                                                     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                     TIMER_ALL_ACCESS);
+        const double  left  = std::min(next - t0, period);
+        const double  end   = t0 + left;
+        if (timer != nullptr && left > 1.5) {
+            LARGE_INTEGER due {};
+            due.QuadPart = -static_cast<LONGLONG>((left - 1.0) * 10000.0);
+            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) != FALSE) {
+                WaitForSingleObject(timer, 100);
+            }
+        }
+        while (time_in_ms() < end) {
+            YieldProcessor();
+        }
+        next = end + period;
+    }
+
+    void update_cap(ID3D12Fence* finished = nullptr, UINT64 frame = 0)
+    {
+        const auto monitor = MonitorFromWindow(game_window, MONITOR_DEFAULTTONEAREST);
+        if (monitor == display_monitor) return;
+        const auto cap = display_cap(monitor);
+        if (intel && cap != base_cap && cap > 1)
+        {
+            // XeLL may only change its limiter while the queue is idle.
+            // This fence also covers the D3D11 work that the queue waited for.
+            if (!finished || (finished->GetCompletedValue() < frame &&
+                FAILED(finished->SetEventOnCompletion(frame, nullptr)))) return;
+            xell_sleep_params_t sleep {};
+            sleep.bLowLatencyMode = 1;
+            sleep.minimumIntervalUs = static_cast<uint32_t>(std::lround(500000.0 / cap));
+            if (sleep_mode(latency, &sleep) < 0)
+            {
+                display_monitor = monitor;
+                log_line("XeSS FG: keeping previous XeLL limit after monitor change");
+                return;
+            }
+        }
+        display_monitor = monitor;
+        if (cap <= 1) return;
+        base_cap = cap;
+        log_line("%s FG: automatic pacing %.1f base / %.0f output FPS",
+                 settings.frame_method == 2 ? "FSR" : "XeSS", base_cap, base_cap * 2);
+    }
 
     HMODULE open(const wchar_t* file)
     {
@@ -229,6 +336,8 @@ bool create(ID3D12Device* source, IDXGIFactory5* factory, ID3D12CommandQueue* qu
 {
     device = source;
     description = desc;
+    game_window = window;
+    update_cap();
     if (settings.frame_method == 2)
     {
         windowed.Windowed = TRUE;
@@ -248,6 +357,8 @@ bool create(ID3D12Device* source, IDXGIFactory5* factory, ID3D12CommandQueue* qu
     }
     xell_sleep_params_t sleep {};
     sleep.bLowLatencyMode = 1;
+    // XeLL limits presented frames, not the real frames submitted to FSR.
+    if (base_cap > 1) sleep.minimumIntervalUs = static_cast<uint32_t>(std::lround(500000.0 / base_cap));
     xefg_swapchain_d3d12_init_params_t params {};
     params.initFlags = XEFG_SWAPCHAIN_INIT_FLAG_INVERTED_DEPTH;
     params.maxInterpolatedFrames = 1;
@@ -262,19 +373,36 @@ bool create(ID3D12Device* source, IDXGIFactory5* factory, ID3D12CommandQueue* qu
     return true;
 }
 
+void release_fsr()
+{
+    if (swap) amd.DestroyContext(&swap, nullptr);
+    swap = nullptr;
+    proxy = nullptr;
+}
+
 void abandon()
 {
     if (frame_generation_status() != FrameGenerationStatus::FilesMissing)
         frame_generation_set_status(FrameGenerationStatus::Failed);
-    if (swap) amd.DestroyContext(&swap, nullptr);
+    release_fsr();
     if (intel && destroy_context(intel) < 0) { intel = nullptr; return; }
     intel = nullptr;
     if (latency) destroy_latency(latency);
     latency = nullptr;
 }
 
+void refresh_cap(ID3D12Fence* finished, UINT64 frame)
+{
+    update_cap(finished, frame);
+}
+
 void begin_frame()
 {
+    if (swap)
+    {
+        hold_to(enabled ? base_cap : 0.f);
+        antilag::before_input();
+    }
     if (!intel) return;
     if (++id == 0) ++id;
     check(sleep_frame(latency, id), "XeLL sleep");
@@ -313,6 +441,7 @@ bool prepare(ID3D12GraphicsCommandList* commands, const GenerationInput* input)
 
 void before_present()
 {
+    if (swap) antilag::mark_end_of_frame_rendering(proxy);
     if (!intel) return;
     marker(latency, id, XELL_RENDERSUBMIT_END);
     marker(latency, id, XELL_PRESENT_START);

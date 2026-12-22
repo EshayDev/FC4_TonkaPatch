@@ -113,7 +113,7 @@ static bool scene_recognized;
 static bool is_possible_scene_size(Size size)
 {
     if (size == window_size) return true;
-    return settings.mode == Mode::DLSS && !window_size.is_empty() && size == quality_render_size(settings.quality, window_size);
+    return settings.mode == Mode::Scaled && !window_size.is_empty() && size == quality_render_size(settings.quality, window_size);
 }
 
 // With MSAA the game draws the scene with several samples for every pixel.
@@ -163,7 +163,7 @@ static bool use_finished_scene(ID3D11DeviceContext* context)
 
     // While the resolution is being switched, a few frames still have the old size. Skip them.
     const bool scene_is_small = frame.scene_size.width != window_size.width;
-    if (settings.mode == Mode::Off || scene_is_small != (settings.mode == Mode::DLSS)) return false;
+    if (settings.mode == Mode::Off || scene_is_small != (settings.mode == Mode::Scaled)) return false;
 
     ComPtr<ID3D11Device> device;
     context->GetDevice(&device);
@@ -323,9 +323,9 @@ void scene_finder_end_frame(ID3D11DeviceContext* context, Size new_window_size)
     window_size = new_window_size;
 
     // Ask the game for the resolution that the next frames need.
-    const bool use_dlss = scene_recognized && settings.mode == Mode::DLSS && !upscaler_has_failed() && !scene_finder_game_uses_msaa();
+    const bool use_dlss = scene_recognized && settings.mode == Mode::Scaled && !upscaler_has_failed() && !scene_finder_game_uses_msaa();
     const Size render_size = use_dlss ? quality_render_size(settings.quality, window_size) : Size();
-    if (settings.mode == Mode::DLSS && !window_size.is_empty()) low_resolution_set(render_size, window_size);
+    if (settings.mode == Mode::Scaled && !window_size.is_empty()) low_resolution_set(render_size, window_size);
 
     // Sharper textures only help if DLSS or DLAA really works.
     const bool sharper = upscaler_worked_last_frame && use_dlss && settings.sharper_textures;

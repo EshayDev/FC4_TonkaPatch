@@ -1,8 +1,8 @@
 #pragma once
 
-enum class Mode { Off, DLAA, DLSS };
+enum class Mode { Off, Native, Scaled };
 
-struct DlssSettings {
+struct RenderingSettings {
     int method = 0;
     int frame_method = 0;
     Mode mode = Mode::Off;
@@ -13,5 +13,5 @@ struct DlssSettings {
     bool sharper_textures = true;
 };
 
-extern DlssSettings settings;
+extern RenderingSettings settings;
 const wchar_t* settings_folder();

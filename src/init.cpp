@@ -5,7 +5,7 @@
 #include "logger.hpp"
 
 #include "config/settings.hpp"
-#include "dlss/backend.hpp"
+#include "rendering/backend.hpp"
 #include "early/launch.hpp"
 #include "early/system_detection.hpp"
 #include "hooks/anisotropic_filtering.hpp"
@@ -41,7 +41,7 @@ void init::install() {
                  settings.allowTearing);
     bool usePresenter = false;
     if (settings.upscaler || settings.frameMethod) {
-        fc4::dlss::Options options;
+        fc4::rendering::Options options;
         options.quality = settings.quality;
         const auto available = [&](int method, bool frames) {
             const auto has = [&](const wchar_t *name) { return std::filesystem::is_regular_file(folder / name); };
@@ -62,7 +62,7 @@ void init::install() {
         else logger->warn("Upscaling: missing runtime, keeping native rendering");
         if (available(settings.frameMethod, true)) options.frame_method = settings.frameMethod;
         else logger->warn("Frame Generation: missing runtime, keeping standard presentation");
-        if (!fc4::dlss::start(options))
+        if (!fc4::rendering::start(options))
             logger->warn("Upscaling: backend unavailable, keeping native rendering");
         else
             usePresenter = options.frame_method != 0;

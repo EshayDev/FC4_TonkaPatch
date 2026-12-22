@@ -16,6 +16,7 @@
 #include "scene_finder.h"
 #include "settings.h"
 #include "vendor_fg.h"
+#include "antilag.hpp"
 
 #include <d3d11_4.h>
 #include <cmath>
@@ -51,6 +52,8 @@ struct Presenter
     ComPtr<IDXGISwapChain3> swap_chain;
     IDXGISwapChain3* real_swap_chain = nullptr;  // with Streamline, "swap_chain" is only a stand-in
     bool has_frame_generation = false;
+    bool reflex_available = false;
+    UINT vendor = 0;
 
     // One of these for every picture in the swap chain.
     struct Picture
@@ -163,6 +166,13 @@ static bool create_devices(const ComPtr<ID3D11Device>& device)
     // Streamline has to be loaded before the device is created.
     presenter.has_frame_generation = vendor_fg::selected() ? vendor_fg::load() : frame_generation_load(graphics_card.Get());
     if (!presenter.has_frame_generation) return false;
+    DXGI_ADAPTER_DESC adapter{};
+    if (settings.frame_method == 2 && SUCCEEDED(graphics_card->GetDesc(&adapter)))
+    {
+        presenter.vendor = adapter.VendorId;
+        if (presenter.vendor == 0x10de)
+            presenter.reflex_available = fsr_reflex_load(graphics_card.Get());
+    }
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_12_0;
     return succeeded(create_device(graphics_card.Get(), level, IID_PPV_ARGS(&presenter.device12)), "D3D12 device");
 }
@@ -223,6 +233,13 @@ void dx12_preload(ID3D11Device* source)
     ID3D12Device* device = presenter.device12.Get();
     if (vendor_fg::selected())
     {
+        // Attach during the splash interval, but don't start Reflex markers
+        // until the real FSR swap chain has been created successfully.
+        if (presenter.reflex_available)
+        {
+            presenter.reflex_available = fsr_reflex_attach(device);
+            log_line("FSR FG: Reflex device setup %.1f ms", time_in_ms() - devices);
+        }
         makers = { device, presenter.factory.Get() };
         return;
     }
@@ -263,7 +280,15 @@ static bool start(ID3D11DeviceContext* context)
     const double chain = time_in_ms();
 
     if (vendor_fg::selected())
+    {
+        if (settings.frame_method == 2)
+        {
+            const bool reflex = presenter.reflex_available && fsr_reflex_start();
+            if (!reflex && !(presenter.vendor == 0x1002 && antilag::init(device)))
+                log_line("FSR FG: using software pacing without driver latency reduction");
+        }
         frame_generation_set_status(FrameGenerationStatus::Ready);
+    }
     else if (presenter.has_frame_generation)
     {
         presenter.real_swap_chain = frame_generation_real_swap_chain(presenter.swap_chain.Get());
@@ -315,6 +340,19 @@ static bool is_possible_for(IDXGISwapChain* game_swap_chain, const DXGI_SWAP_CHA
     presenter.format = format;
     presenter.window = description.OutputWindow;
     return true;
+}
+
+void dx12_stop_fsr()
+{
+    if (state != State::Running || settings.frame_method != 2) return;
+    state = State::Off;
+    wait_until_dx12_finished(presenter.frame);
+    frame_generation_pause(presenter.size);
+    for (auto& picture : presenter.pictures) picture.texture.Reset();
+    presenter.swap_chain.Reset();
+    vendor_fg::release_fsr();
+    // The FSR presentation thread no longer references the driver context.
+    if (presenter.vendor == 0x1002) antilag::shutdown();
 }
 
 static bool change_size(Size size)
@@ -463,7 +501,9 @@ static HRESULT show_picture(ID3D11Texture2D* finished_picture, UINT sync_interva
         result = original_present(presenter.swap_chain.Get(), sync_interval, 0);
     }
 
-    presenter.queue->Signal(presenter.dx12_finished.dx12.Get(), frame);
+    const HRESULT signaled = presenter.queue->Signal(presenter.dx12_finished.dx12.Get(), frame);
+    if (SUCCEEDED(signaled) && vendor_fg::selected())
+        vendor_fg::refresh_cap(presenter.dx12_finished.dx12.Get(), frame);
     picture.used_by_frame = frame;
     return result;
 }

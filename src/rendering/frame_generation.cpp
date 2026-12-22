@@ -172,8 +172,10 @@ static bool initialise_streamline()
     preferences.logMessageCallback = on_streamline_message;
     preferences.pathsToPlugins = folders;
     preferences.numPathsToPlugins = 1;
-    preferences.featuresToLoad = features;
-    preferences.numFeaturesToLoad = 3;
+    // FSR owns its swap chain. Request only Reflex and its marker plugin.
+    const bool reflex_only = settings.frame_method == 2;
+    preferences.featuresToLoad = features + (reflex_only ? 1 : 0);
+    preferences.numFeaturesToLoad = reflex_only ? 2 : 3;
     preferences.engine = sl::EngineType::eCustom;
     preferences.engineVersion = "1.0";
     preferences.projectId = PROJECT_ID;
@@ -206,13 +208,17 @@ void frame_generation_offer_device(IDXGISwapChain* chain)
     device_ready.notify_one();
 }
 
-static DWORD WINAPI preload_streamline(void*)
+static DWORD WINAPI preload_presenter(void*)
 {
-    if (load_streamline())
+    // For FSR, don't load NVIDIA libraries until we know the actual adapter.
+    if (settings.frame_method == 1 && load_streamline())
     {
         const double begin = time_in_ms();
         initialized = initialise_streamline();
         log_line("frame generation: background slInit %.1f ms", time_in_ms() - begin);
+    }
+    if (initialized || settings.frame_method == 2)
+    {
         ComPtr<ID3D11Device> device;
         {
             std::unique_lock lock(device_lock);
@@ -220,7 +226,7 @@ static DWORD WINAPI preload_streamline(void*)
             offered_once = true;
             device.Swap(offered);
         }
-        if (device && initialized)
+        if (device)
         {
             dx12_preload(device.Get());
             upscaler_preload(device.Get());
@@ -233,7 +239,7 @@ static DWORD WINAPI preload_streamline(void*)
 void frame_generation_preload()
 {
     redirect_exit_process();
-    preload_thread = CreateThread(nullptr, 0, preload_streamline, nullptr, 0, nullptr);
+    preload_thread = CreateThread(nullptr, 0, preload_presenter, nullptr, 0, nullptr);
     if (!preload_thread.load())
     {
         log_line("frame generation: cannot start preload worker, error %lu", GetLastError());
@@ -241,7 +247,7 @@ void frame_generation_preload()
     }
 }
 
-bool frame_generation_loading() { return settings.frame_method == 1 && loading; }
+bool frame_generation_loading() { return (settings.frame_method == 1 || settings.frame_method == 2) && loading; }
 
 static bool graphics_card_is_supported(IDXGIAdapter* graphics_card)
 {
@@ -250,8 +256,15 @@ static bool graphics_card_is_supported(IDXGIAdapter* graphics_card)
     sl::AdapterInfo info{};
     info.deviceLUID = (uint8_t*)&description.AdapterLuid;
     info.deviceLUIDSizeInBytes = sizeof(LUID);
-    return succeeded(streamline.is_supported(sl::kFeatureDLSS_G, info), "support check") &&
+    return (settings.frame_method == 2 || succeeded(streamline.is_supported(sl::kFeatureDLSS_G, info), "support check")) &&
            succeeded(streamline.is_supported(sl::kFeatureReflex, info), "Reflex support check");
+}
+
+bool fsr_reflex_load(IDXGIAdapter* adapter)
+{
+    if (!frame_generation_files_exist() || !load_streamline()) return false;
+    initialized = initialise_streamline();
+    return initialized && graphics_card_is_supported(adapter);
 }
 
 bool frame_generation_load(IDXGIAdapter* graphics_card)
@@ -350,7 +363,7 @@ static DWORD WINAPI shut_down_streamline(void*)
     return 0;
 }
 
-void fc4::dlss::stop()
+void fc4::rendering::stop()
 {
     present_hook_stop();
     if (settings.method >= 2) vendor_sr::shutdown();
@@ -368,6 +381,7 @@ void fc4::dlss::stop()
         CloseHandle(worker);
         if (result != WAIT_OBJECT_0) return;
     }
+    dx12_stop_fsr();
     if (!initialized.exchange(false)) return;
     HANDLE thread = CreateThread(nullptr, 0, shut_down_streamline, nullptr, 0, nullptr);
     if (!thread) return;
@@ -377,7 +391,7 @@ void fc4::dlss::stop()
 
 static void WINAPI our_exit_process(UINT exit_code)
 {
-    fc4::dlss::stop();
+    fc4::rendering::stop();
     ExitProcess(exit_code);
 }
 
@@ -409,13 +423,33 @@ template <class Function> static bool find_feature_function(sl::Feature feature,
     return function != nullptr;
 }
 
+static bool find_reflex_functions()
+{
+    return find_feature_function(sl::kFeatureReflex, "slReflexSetOptions", streamline.set_reflex_options) &&
+           find_feature_function(sl::kFeatureReflex, "slReflexSleep", streamline.reflex_sleep) &&
+           find_feature_function(sl::kFeaturePCL, "slPCLSetMarker", streamline.set_marker);
+}
+
+bool fsr_reflex_attach(ID3D12Device* device)
+{
+    return succeeded(streamline.set_device(device), "Reflex device") && find_reflex_functions();
+}
+
+bool fsr_reflex_start()
+{
+    sl::ReflexOptions options{};
+    options.mode = sl::ReflexMode::eLowLatency;
+    if (!succeeded(streamline.set_reflex_options(options), "Reflex options")) return false;
+    started = true;
+    log_line("FSR FG: NVIDIA Reflex enabled");
+    return true;
+}
+
 bool frame_generation_start()
 {
     const bool all_found = find_feature_function(sl::kFeatureDLSS_G, "slDLSSGSetOptions", streamline.set_generation_options) &&
                            find_feature_function(sl::kFeatureDLSS_G, "slDLSSGGetState", streamline.get_generation_state) &&
-                           find_feature_function(sl::kFeatureReflex, "slReflexSetOptions", streamline.set_reflex_options) &&
-                           find_feature_function(sl::kFeatureReflex, "slReflexSleep", streamline.reflex_sleep) &&
-                           find_feature_function(sl::kFeaturePCL, "slPCLSetMarker", streamline.set_marker);
+                           find_reflex_functions();
     if (!all_found) return false;
 
     sl::DLSSGState state{};
@@ -585,7 +619,7 @@ static void mark(sl::PCLMarker marker)
 
 void frame_generation_before_present()
 {
-    if (vendor_fg::selected()) return vendor_fg::before_present();
+    if (vendor_fg::selected()) vendor_fg::before_present();
     if (!started) return;
     mark(sl::PCLMarker::eRenderSubmitEnd);
     mark(sl::PCLMarker::ePresentStart);
@@ -602,10 +636,11 @@ static void log_shown_frames(int shown)
 
 void frame_generation_after_present()
 {
-    if (vendor_fg::selected()) return vendor_fg::after_present();
+    if (vendor_fg::selected()) vendor_fg::after_present();
     if (!started) return;
     mark(sl::PCLMarker::ePresentEnd);
     token = nullptr;
+    if (settings.frame_method == 2) return;
 
     sl::DLSSGState state{};
     if (streamline.get_generation_state(VIEWPORT, state, nullptr) != sl::Result::eOk) return;
@@ -618,10 +653,16 @@ void frame_generation_after_present()
 
 void frame_generation_begin_frame()
 {
-    if (vendor_fg::selected()) return vendor_fg::begin_frame();
-    if (!started || !get_new_token()) return;
+    const bool have_token = started && get_new_token();
 
-    if (wanted_frames() > 0) succeeded(streamline.reflex_sleep(*token), "Reflex sleep");
+    if (have_token && wanted_frames() > 0)
+    {
+        const bool ok = succeeded(streamline.reflex_sleep(*token), "Reflex sleep");
+        if (ok && frame_number == 1 && settings.frame_method == 2)
+            log_line("FSR FG: first Reflex sleep succeeded");
+    }
+    if (vendor_fg::selected()) vendor_fg::begin_frame();
+    if (!have_token) return;
     mark(sl::PCLMarker::eSimulationStart);
     mark(sl::PCLMarker::eSimulationEnd);
     mark(sl::PCLMarker::eRenderSubmitStart);
