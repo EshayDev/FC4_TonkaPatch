@@ -8,6 +8,7 @@ namespace config {
         int upscaler, quality, frameMethod; // -1 quality selects native resolution.
         bool mouseInput;
         bool fixMuffledAudio;
+        bool fixMagazineLoss;
         bool hardwareCursor;
         bool windowsShortcuts, freeMenuCursor, fixTaskbar;
     };

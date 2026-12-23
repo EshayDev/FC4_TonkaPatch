@@ -50,6 +50,7 @@ config::Settings config::read(const std::filesystem::path &path) {
             provider, quality, flip ? method(ini.get("Frame Generation").get("Mode")) : 0,
             enabled("Mouse Input"),
             enabled("Audio", "FixMuffledAudio"),
+            enabled("Weapons", "FixMagazineLoss"),
             enabled("Hardware Cursor"),
             enabled("Window Management", "WindowsShortcuts"),
             enabled("Window Management", "FreeMenuCursor"),
