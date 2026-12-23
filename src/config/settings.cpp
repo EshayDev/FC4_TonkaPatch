@@ -49,6 +49,7 @@ config::Settings config::read(const std::filesystem::path &path) {
             enabled("Anisotropic Filtering"),
             provider, quality, flip ? method(ini.get("Frame Generation").get("Mode")) : 0,
             enabled("Mouse Input"),
+            enabled("Audio", "FixMuffledAudio"),
             enabled("Hardware Cursor"),
             enabled("Window Management", "WindowsShortcuts"),
             enabled("Window Management", "FreeMenuCursor"),

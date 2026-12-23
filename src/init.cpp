@@ -13,6 +13,7 @@
 #include "hooks/hardware_cursor.hpp"
 #include "hooks/window_management.hpp"
 #include "hooks/mouse_input.hpp"
+#include "hooks/audio.hpp"
 #include "plugin_info.hpp"
 
 void init::install() {
@@ -73,6 +74,8 @@ void init::install() {
         InstallSystemDetection();
     if (settings.mouseInput)
         InstallMouseInput();
+    if (settings.fixMuffledAudio)
+        InstallAudioFix();
     if (settings.anisotropicFiltering)
         InstallAnisotropicFiltering();
     if (usePresenter)
