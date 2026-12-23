@@ -6,6 +6,7 @@
 - Disable mouse acceleration.
 - Fix sound effects remaining muffled after loading or changing locations.
 - Prevent dropped weapons from losing magazine rounds when picked back up.
+- Unlock Ubisoft Connect rewards when playing offline.
 - Reduce mouse latency in menus while keeping the original animated cursors.
 - Restore Windows key shortcuts and allow the mouse to leave menus on multi-monitor setups.
 - Reduce the splash screen wait and remove hardware detection flicker.

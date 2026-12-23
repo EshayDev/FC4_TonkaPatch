@@ -14,6 +14,7 @@
 #include "hooks/window_management.hpp"
 #include "hooks/mouse_input.hpp"
 #include "hooks/audio.hpp"
+#include "hooks/ulc_rewards.hpp"
 #include "hooks/weapon_swap.hpp"
 #include "plugin_info.hpp"
 
@@ -79,6 +80,8 @@ void init::install() {
         InstallAudioFix();
     if (settings.fixMagazineLoss)
         InstallWeaponSwapFix();
+    if (settings.unlockUlcRewards)
+        InstallUlcRewards();
     if (settings.anisotropicFiltering)
         InstallAnisotropicFiltering();
     if (usePresenter)

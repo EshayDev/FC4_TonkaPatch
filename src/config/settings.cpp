@@ -52,6 +52,7 @@ config::Settings config::read(const std::filesystem::path &path) {
             enabled("Audio", "FixMuffledAudio"),
             enabled("Weapons", "FixMagazineLoss"),
             enabled("Hardware Cursor"),
+            enabled("ULC Rewards"),
             enabled("Window Management", "WindowsShortcuts"),
             enabled("Window Management", "FreeMenuCursor"),
             enabled("Window Management", "FixTaskbar")};

@@ -10,6 +10,7 @@ namespace config {
         bool fixMuffledAudio;
         bool fixMagazineLoss;
         bool hardwareCursor;
+        bool unlockUlcRewards;
         bool windowsShortcuts, freeMenuCursor, fixTaskbar;
     };
     Settings read(const std::filesystem::path &path);
