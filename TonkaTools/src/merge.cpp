@@ -205,6 +205,30 @@ Node load(const ArchiveEntry& asset, bool database) {
     return database ? ndb::decode(data) : fcb::decode(data);
 }
 
+// scubrah prepends one mission block. Keep the lighting pack's other managers
+// and the original block order, even when there are no field recipes.
+void addCampaignLoader(Node& root, const ArchiveEntry& source) {
+    auto blocks = [](Node& tree) -> std::vector<Node>& {
+        require(tree.hash == 0x503f8250, "Unknown campaign managers root");
+        auto node = &tree;
+        for (uint32_t key : {0x8293f8deu, 0xfc2949fau}) {
+            require(std::ranges::count(node->children,key,&Node::hash) == 1, "Missing or ambiguous campaign managers");
+            node = &*std::ranges::find(node->children,key,&Node::hash);
+        }
+        return node->children;
+    };
+    auto loader = [](const Node& node) {
+        constexpr char name[] = "domino_loader";
+        auto field = std::ranges::find(node.fields,1821506426u,&Field::hash);
+        return node.hash == 0x2e8cbfca && field != node.fields.end() && std::ranges::equal(field->data,name);
+    };
+    auto original = load(source,false);
+    auto& from = blocks(original);
+    auto& to = blocks(root);
+    require(!from.empty() && loader(from.front()) && std::ranges::none_of(to,loader), "Unexpected campaign loader");
+    to.insert(to.begin(),std::move(from.front()));
+}
+
 struct Edits {
     std::map<uint32_t, std::pair<std::string,Bytes>> fields;
     std::vector<Node> added;
@@ -360,9 +384,10 @@ void MergePlan::addSources(const fs::path& data, std::vector<fs::path>& inputs) 
 }
 
 void MergePlan::apply(const fs::path& spool, std::vector<ArchiveEntry>& entries) const {
-    if (recipes.empty()) return;
+    if (recipes.empty() && !campaignManagers) return;
     Diagnostics diagnostics(spool.parent_path() / "fcb.log");
     std::map<uint64_t,Plan> plans;
+    if (campaignManagers) plans.try_emplace(managers);
     std::map<uint64_t,ArchiveEntry> assets;
     std::vector<std::pair<const Recipe*,Changes>> parsed;
     for (auto& recipe : recipes) {
@@ -395,8 +420,11 @@ void MergePlan::apply(const fs::path& spool, std::vector<ArchiveEntry>& entries)
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out.open(spool,std::ios::binary | std::ios::noreplace);
     for (auto& [hash,plan] : plans) {
-        if (!plan.dirty) continue;
-        materialize(plan.doc.root,plan.pending);
+        if (plan.dirty) materialize(plan.doc.root,plan.pending);
+        if (hash == managers && campaignManagers) {
+            if (!plan.dirty) plan.doc.root = load(assets.at(hash),false);
+            addCampaignLoader(plan.doc.root,*campaignManagers);
+        } else if (!plan.dirty) continue;
         auto bytes = plan.database ? ndb::encode(plan.doc.root) : fcb::encode(plan.doc.root);
         require(bytes.size() <= 0x3fffffff, "FCB exceeds DAT record limit");
         const auto size = static_cast<uint32_t>(bytes.size());

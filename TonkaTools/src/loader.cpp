@@ -188,7 +188,7 @@ fs::path publish(const fs::path& cache, const std::vector<fs::path>& inputs,
         return {};
     }
     writeArchive(next / indexName, entries);
-    if (!merge.recipes.empty()) fs::remove(spool);
+    if (!merge.recipes.empty() || merge.campaignManagers) fs::remove(spool);
     if (fingerprint() != signature)
         throw std::runtime_error("Inputs changed while building");
     std::ofstream out;
@@ -202,7 +202,8 @@ fs::path publish(const fs::path& cache, const std::vector<fs::path>& inputs,
 }
 } // namespace
 
-std::filesystem::path prepare(const fs::path& game, const fs::path& ini, bool pinForProcess) {
+std::filesystem::path prepare(const fs::path& game, const fs::path& ini, bool pinForProcess, CampaignSupport* campaign) {
+    if (campaign) campaign->requested = false;
     mINI::INIStructure config;
     if (!mINI::INIFile(ini.string()).read(config)) throw std::runtime_error("Cannot read FC4_TonkaTools.ini");
     const auto enabled = hooks::default_parser<bool>{};
@@ -227,10 +228,27 @@ std::filesystem::path prepare(const fs::path& game, const fs::path& ini, bool pi
     for (const auto& pack : order) {
         report(std::format("priority {}: {}", ++priority, pack.id));
         Entries assets;
+        const auto inputStart = inputs.size();
         try {
             if (!pack.provider.empty() || !pack.asis.empty())
                 throw std::runtime_error("Native providers are not data packs");
+            if (pack.campaignCoop && (!campaign || !campaign->supported))
+                throw std::runtime_error("Campaign Co-op requires an unmodified Steam or Ubisoft Connect FC64 1.10");
             assets = collect(root, pack, inputs);
+            if (pack.campaignCoop) {
+                // Match the sorted asset IDs and lengths of the verified import.
+                uint64_t fingerprint = 14695981039346656037ULL;
+                for (const auto& asset : assets) {
+                    fingerprint = (fingerprint ^ asset.hash) * 1099511628211ULL;
+                    fingerprint = (fingerprint ^ asset.size) * 1099511628211ULL;
+                    if (asset.hash != MergePlan::managers && owners.contains(asset.hash))
+                        throw std::runtime_error("Campaign Co-op conflicts with higher-priority " + owners.at(asset.hash));
+                }
+                if (fingerprint == 0x1bbb0eb711d4c59bULL)
+                    throw std::runtime_error("Reimport Campaign Co-op to update the Shangri-La skip");
+                if (assets.size() != 145 || fingerprint != 0x86cfb695eed0a8f1ULL)
+                    throw std::runtime_error("Incomplete or incompatible Campaign Co-op pack");
+            }
             auto file = packs::manifest(root,pack.id);
             if (file.filename() == "pack.ini") {
                 file.replace_filename(".tonka-fcb");
@@ -240,10 +258,17 @@ std::filesystem::path prepare(const fs::path& game, const fs::path& ini, bool pi
                 }
             }
         } catch (const std::exception& e) {
+            inputs.resize(inputStart);
             log::get("loader")->error("{} skipped: {}", pack.id, e.what());
             continue;
         }
+        if (pack.campaignCoop) campaign->requested = true;
         for (auto& asset : assets) {
+            if (pack.campaignCoop && asset.hash == MergePlan::managers && owners.contains(asset.hash)) {
+                report("Campaign Co-op: merging mission loader with " + owners.at(asset.hash));
+                merge.campaignManagers = asset;
+                continue;
+            }
             const auto [it, won] = owners.emplace(asset.hash, pack.id);
             if (won) {
                 merge.wholeFiles.emplace(asset.hash,priority);

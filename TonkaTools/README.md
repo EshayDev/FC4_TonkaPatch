@@ -37,6 +37,18 @@ FOV Scaler takes common, takedown, vehicle and weapon FOV in that order (75–13
 
 The importer supports file replacements, compatible FCB edits, shop and HUD database edits, and Golden Path translations. Keep each generated `.tonka-fcb` file with its pack. Independent field edits merge automatically. For translations outside the game folder, pass `--data-dir` with the path to `data_win32`.
 
+## Campaign Co-op
+
+Back up both saves and check that vanilla co-op works first. Both players need Far Cry 4 1.10 and scubrah's Campaign Co-op download. From the game folder, point the importer at either edition's extracted data folder:
+
+```powershell
+python tools/import_campaign_coop.py "Campaign Co-op [scubrah]\Steam\Far Cry 4\data_win32" --data-dir data_win32 -o data_win32/TonkaTools
+```
+
+Launch once, then enable `[Campaign Co-op (scubrah)]` below E3 2014 Lighting and FOV Scaler on both PCs and restart. Leave the original game files in place. **Shangri-La is unavailable while enabled, and the first mission there is skipped.**
+
+For a new campaign, each player must reach the checkpoint past the first red door after dinner before joining.
+
 ## Building
 
 From this directory with Visual Studio 2026 and ClangCL:
@@ -49,6 +61,8 @@ cmake --install ../build/tt --config Release --prefix ../out/FC4_TonkaTools
 ```
 
 ## Acknowledgements
+
+- scubrah for Campaign Co-op.
 
 - [ThirteenAG](https://github.com/ThirteenAG) for [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader).
 - [metayeti](https://github.com/metayeti) for [mINI](https://github.com/metayeti/mINI).

@@ -150,6 +150,13 @@ int main(int argc, char** argv) try {
     fs::rename(game / "base.dat", data / "patch_chn.dat");
     put(ini, config + "[Archive]\nEnabled=false\n[Loading Music]\nEnabled=false\n");
     check(prepare(game, ini).empty(), "disabled all");
+    put(root / "coop/pack.ini", "[Pack]\nName=Campaign\nCampaignCoop=scubrah\nEnabled=false\n");
+    put(root / "coop/test.fcb", "incomplete");
+    put(ini, config + "[Campaign]\nEnabled=true\n");
+    CampaignSupport campaign{false,true};
+    check(prepare(game,ini,false,&campaign).empty() && !campaign.requested, "unsupported campaign build");
+    campaign.supported = true;
+    check(prepare(game,ini,false,&campaign).empty() && !campaign.requested, "incomplete campaign pack");
     put(ini, config + "[Loading Music]\nEnabled=true\n");
     fs::current_path(bin);
     auto engine = LoadLibraryW(fixture.c_str());

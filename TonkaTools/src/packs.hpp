@@ -14,6 +14,7 @@ namespace packs {
     struct Pack {
         std::string id, title, description, before, after, provider, options, asis;
         bool enabled = true;
+        bool campaignCoop = false;
     };
     inline std::string lower(std::string s) {
         for (char &c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
@@ -50,6 +51,7 @@ namespace packs {
             if (!name.empty() && name.find_first_of("[]\r\n") == name.npos) result.title = name;
             result.provider = trim(pack.get("Provider"));
             result.asis = trim(pack.get("ASIs"));
+            result.campaignCoop = trim(pack.get("CampaignCoop")) == "scubrah";
             if (pack.has("Enabled")) result.enabled = hooks::default_parser<bool>{}(pack.get("Enabled"));
             std::ifstream options(meta);
             bool settings = false;

@@ -60,7 +60,6 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>/${PROJECT_NAME}.ini")
 install(FILES "$<TARGET_FILE:${PROJECT_NAME}>" DESTINATION .)
 install(FILES "${config}" DESTINATION . RENAME "${PROJECT_NAME}.ini")
-install(DIRECTORY licenses DESTINATION .)
 install(FILES "${DLSS_RUNTIME_DLL}" DESTINATION .)
 install(FILES "${FFX_RUNTIME_DLL}" "${XESS_DIR}/bin/libxess.dll"
     "${XESS_DIR}/bin/libxell.dll" "${XESS_DIR}/bin/libxess_fg.dll" DESTINATION .)

@@ -1,6 +1,7 @@
 #include <Windows.h>
 #include <atomic>
 #include "fov.hpp"
+#include "campaign_coop.hpp"
 #include <mutex>
 #include <string_view>
 #include "loader.hpp"
@@ -137,7 +138,12 @@ void start(HMODULE module) {
     const auto game = ini.parent_path().parent_path();
     auto engine = GetModuleHandleW(L"FC64.dll");
     if (!engine) return;
-    auto cache = tonka::prepare(game, ini, true);
+    auto base = reinterpret_cast<BYTE*>(engine);
+    auto headers = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    std::span<BYTE> image(base,headers->OptionalHeader.SizeOfImage);
+    tonka::CampaignCoop coop(image,headers->FileHeader.TimeDateStamp);
+    tonka::CampaignSupport campaign{coop.supported()};
+    auto cache = tonka::prepare(game, ini, true, &campaign);
     if (cache.empty()) return;
     for (int i = 0; i != 2; ++i) {
         const auto leaf = i ? L"patch_chn.dat" : L"patch_chn.fat";
@@ -147,11 +153,13 @@ void start(HMODULE module) {
     if (!attach(engine)) {
         throw std::runtime_error("FC64 file imports unavailable");
     }
+    if (campaign.requested && !coop.apply())
+        throw std::runtime_error("Campaign Co-op could not be applied; virtual archive not mounted");
     live = true;
+    if (campaign.requested)
+        log::get("loader")->info("Campaign Co-op: enabled scubrah's mission changes for FC64 1.10");
     if (fs::exists(cache / "fov.enabled")) {
-        auto base = reinterpret_cast<BYTE*>(engine);
-        auto headers = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
-        if (tonka::enableFov({base,headers->OptionalHeader.SizeOfImage}))
+        if (tonka::enableFov(image))
             log::get("loader")->info("FOV Scaler: enabled property aliases");
         else log::get("loader")->warn("FOV Scaler: FC64 property mismatch, data edits only");
     }

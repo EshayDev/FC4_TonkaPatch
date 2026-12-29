@@ -24,9 +24,7 @@ add_custom_target(stage_ini ALL
         "${CMAKE_CURRENT_SOURCE_DIR}/FC4_TonkaTools.ini" "$<TARGET_FILE_DIR:FC4_TonkaTools>"
     DEPENDS FC4_TonkaTools VERBATIM)
 install(FILES "$<TARGET_FILE:FC4_TonkaTools>" FC4_TonkaTools.ini DESTINATION bin)
-install(FILES ../licenses/mINI.txt ../licenses/spdlog.txt DESTINATION licenses)
-install(FILES tools/import_a3.py tools/a3_fcb.py tools/a3_ndb.py tools/a3_oasis.py tools/a3_assets.py DESTINATION tools)
-install(FILES README.md ../LICENSE DESTINATION .)
+install(FILES tools/import_a3.py tools/import_campaign_coop.py tools/a3_fcb.py tools/a3_ndb.py tools/a3_oasis.py tools/a3_assets.py DESTINATION tools)
 
 include(CTest)
 if(BUILD_TESTING)
