@@ -1,12 +1,12 @@
 #include "hooks/hardware_cursor.hpp"
 #include "hooks/cursor_image.hpp"
 #include "hooks/window_management.hpp"
+#include "game/addresses.hpp"
 #include "logger.hpp"
 
 #include <CommCtrl.h>
 #include <algorithm>
 #include <atomic>
-#include <cstring>
 #include <safetyhook/mid_hook.hpp>
 
 namespace {
@@ -221,30 +221,23 @@ namespace {
     void detachClip(Context &) { request(hidden); }
 
     struct Site {
-        unsigned rva;
-        unsigned char bytes[8];
+        unsigned char *game::Addresses::*address;
         safetyhook::MidHookFn callback;
     };
     constexpr Site sites[] = {
-        {0x1a60a2b, {0x4c,0x8d,0x5c,0x24,0x70,0x48,0x8b,0xc3}, attach},
-        {0x12e11a5, {0x44,0x0f,0xb6,0xc2,0x48,0x8d,0x54,0x24}, visibility},
-        {0x12e128c, {0x48,0x8b,0x4b,0x10,0x48,0x8d,0x54,0x24}, clipReady},
-        {0x12e11e2, {0x89,0x51,0x1c,0x85,0xd2,0x74,0x40,0xff}, animation},
-        {0x12e7f30, {0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83}, detachClip},
+        {&game::Addresses::attach, attach},
+        {&game::Addresses::visibility, visibility},
+        {&game::Addresses::clipReady, clipReady},
+        {&game::Addresses::animation, animation},
+        {&game::Addresses::detachClip, detachClip},
     };
     using Hooks = std::array<safetyhook::MidHook, std::size(sites)>;
     Hooks hooksInstalled;
 
     bool install(const std::filesystem::path &dataDirectory, bool useHardware) {
-        auto base = reinterpret_cast<const unsigned char *>(GetModuleHandleW(L"FC64.dll"));
-        if (!base)
-            return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
-        if (nt->FileHeader.TimeDateStamp != 0x5c6150fe || nt->OptionalHeader.SizeOfImage != 0x376f000)
-            return false;
+        const auto &addresses = game::addresses();
         for (const auto &site : sites)
-            if (std::memcmp(base + site.rva, site.bytes, sizeof(site.bytes)))
+            if (!(addresses.*site.address))
                 return false;
         if (useHardware) {
             image = art::load(dataDirectory);
@@ -254,7 +247,7 @@ namespace {
         Hooks pending;
         for (size_t i = 0; i < pending.size(); ++i) {
             const auto &site = sites[i];
-            auto hook = safetyhook::MidHook::create(const_cast<unsigned char *>(base + site.rva), site.callback);
+            auto hook = safetyhook::MidHook::create(addresses.*site.address, site.callback);
             if (!hook)
                 return false;
             pending[i] = std::move(*hook);

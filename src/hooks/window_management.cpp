@@ -1,7 +1,7 @@
 #include "hooks/window_management.hpp"
+#include "game/addresses.hpp"
 #include "logger.hpp"
 
-#include <cstring>
 #include <atomic>
 #include <mutex>
 #include <safetyhook/mid_hook.hpp>
@@ -62,10 +62,8 @@ namespace {
             ctx.rcx = 0;
     }
 
-    template<size_t N>
-    void install(safetyhook::MidHook &hook, BYTE *site, const BYTE (&expected)[N],
-                 safetyhook::MidHookFn callback, const char *name) {
-        if (!std::memcmp(site, expected, N)) {
+    void install(safetyhook::MidHook &hook, BYTE *site, safetyhook::MidHookFn callback, const char *name) {
+        if (site) {
             if (auto result = safetyhook::MidHook::create(site, callback)) {
                 hook = std::move(*result);
                 log::get()->info("WindowManagement: installed {}", name);
@@ -77,28 +75,19 @@ namespace {
 }
 
 void InstallWindowManagement(bool shortcuts, bool taskbar, bool freeCursor) {
-    auto base = reinterpret_cast<BYTE *>(GetModuleHandleW(L"FC64.dll"));
-    if (!base)
+    if (!shortcuts && !taskbar && !freeCursor)
         return;
-    const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
-    const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
-    if (nt->FileHeader.TimeDateStamp != 0x5c6150fe || nt->OptionalHeader.SizeOfImage != 0x376f000)
-        return;
+    const auto &sites = game::addresses();
     if (shortcuts)
-        install(keyboard, base + 0x9b8ca, {0x48,0x8b,0xcb,0xff,0x57,0x68,0x48,0x8b,0x7c,0x24,0x38},
-                allowShortcuts, "WindowsShortcuts");
+        install(keyboard, sites.keyboard, allowShortcuts, "WindowsShortcuts");
     if (taskbar)
-        install(splash, base + 0x1a61066, {0x44,0x89,0x5c,0x24,0x20,0xff,0x15,0xa7},
-                skipSplashButton, "FixTaskbar");
-    if (freeCursor) {
-        install(clip, base + 0x98092, {0xff,0x15,0xc8,0xe1,0x54,0x02,0x48,0x83,0xc4,0x30},
-                rememberClip, "FreeMenuCursor");
+        install(splash, sites.splash, skipSplashButton, "FixTaskbar");
+    if (freeCursor && sites.clip && sites.mapSample && sites.mapPan) {
+        install(clip, sites.clip, rememberClip, "FreeMenuCursor");
         if (clip.enabled()) {
-            install(mapSample, base + 0x1348c06, {0x41,0x8b,0xc0,0x2b,0x82,0x50,0x03,0x00,0x00},
-                    sampleMap, "WorldMapSample");
+            install(mapSample, sites.mapSample, sampleMap, "WorldMapSample");
             if (mapSample.enabled())
-                install(mapPan, base + 0x1352070, {0x40,0x53,0x48,0x83,0xec,0x50,0x0f,0xb6,0x81,0x5d,0x01,0x00,0x00},
-                        panMap, "WorldMapPan");
+                install(mapPan, sites.mapPan, panMap, "WorldMapPan");
         }
     }
 }

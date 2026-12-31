@@ -2,22 +2,18 @@
 
 #include <cwchar>
 
-#include <intrin.h>
-#include <string_view>
+#include <Windows.h>
+#include <safetyhook/mid_hook.hpp>
+#include <utility>
 
+#include "game/addresses.hpp"
 #include "logger.hpp"
-
-#include "early/api_hook.hpp"
 
 // FC64 loads systemdetection64.dll with LoadLibraryW. Return this plugin's
 // handle so GetProcAddress resolves the two Gear exports in sysdetect/gear.cpp.
 namespace {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wexit-time-destructors"
-#pragma clang diagnostic ignored "-Wglobal-constructors"
-    safetyhook::InlineHook g_load_a;
-    safetyhook::InlineHook g_load_w;
-#pragma clang diagnostic pop
+    safetyhook::MidHook detectorHook;
+    uintptr_t resume;
 
     // Build guard, not a trust check. Read the adjacent detector's PE header
     // without running its loader, constructors or graphics dependencies.
@@ -43,7 +39,9 @@ namespace {
         }
         IMAGE_NT_HEADERS64 nt {};
         DWORD              read = 0;
-        const bool known = GetFileSize(file, nullptr) == 488456 &&
+        // Both distributed files have identical mapped sections.
+        const DWORD size = GetFileSize(file, nullptr);
+        const bool known = (size == 488456 || size == 484056) &&
                            SetFilePointer(file, 0x110, nullptr, FILE_BEGIN) == 0x110 &&
                            ReadFile(file, &nt, sizeof(nt), &read, nullptr) && read == sizeof(nt) &&
                            nt.Signature == IMAGE_NT_SIGNATURE &&
@@ -54,67 +52,19 @@ namespace {
         return known;
     }
 
-    template<class Char>
-    HMODULE redirect(const Char *path, const void *caller) {
-        if (!path) {
-            return nullptr;
-        }
-        std::basic_string_view<Char> name(path);
-        constexpr Char               separators[] = {'\\', '/', 0};
-        name.remove_prefix(name.find_last_of(separators) + 1);
-        constexpr std::string_view target = "systemdetection64.dll";
-        if (name.size() != target.size() && name.size() != target.size() - 4) {
-            return nullptr;
-        }
-        for (size_t i = 0; i < name.size(); ++i) {
-            auto c = name[i];
-            if (c >= 'A' && c <= 'Z') {
-                c += 'a' - 'A';
-            }
-            if (c != target[i]) {
-                return nullptr;
-            }
-        }
-        MEMORY_BASIC_INFORMATION region {};
-        if (!VirtualQuery(caller, &region, sizeof(region)) ||
-            region.AllocationBase != GetModuleHandleW(L"FC64.dll")) {
-            return nullptr;
-        }
-        // Take a reference for each successful load to balance FreeLibrary.
+    void redirect(safetyhook::Context &ctx) {
+        // Fall through to the original call on failure. FC64's FreeLibrary
+        // balances the reference acquired for each successful request.
+        const DWORD error = GetLastError();
         HMODULE self = nullptr;
-        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                                reinterpret_cast<LPCWSTR>(&g_load_a),
-                                &self)) {
-            return nullptr;
+        if (!GetModuleHandleW(L"systemdetection64.dll") &&
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                               reinterpret_cast<LPCWSTR>(&detectorHook), &self)) {
+            ctx.rax = reinterpret_cast<uintptr_t>(self);
+            ctx.rip = resume;
+            log::get()->debug("SystemDetection: redirected FC64's detector request");
         }
-        const auto error = GetLastError();
-        log::get()->debug("SystemDetection: redirected FC64's LoadLibrary{}",
-                          sizeof(Char) == 1 ? "A" : "W");
         SetLastError(error);
-        return self;
-    }
-
-    HMODULE WINAPI load_a(LPCSTR path) {
-        if (auto self = redirect(path, _ReturnAddress())) {
-            return self;
-        }
-        // Both hooks stay installed. Avoid holding a mutex across the loader lock.
-        return g_load_a.unsafe_call<HMODULE>(path);
-    }
-
-    HMODULE WINAPI load_w(LPCWSTR path) {
-        if (auto self = redirect(path, _ReturnAddress())) {
-            return self;
-        }
-        return g_load_w.unsafe_call<HMODULE>(path);
-    }
-
-    void install(safetyhook::InlineHook &slot, const char *name, void *hook) {
-        const bool armed = early::detail::arm(slot, name, hook);
-        if (armed)
-            log::get()->debug("SystemDetection: hooked {}", name);
-        else
-            log::get()->warn("SystemDetection: {} hook unavailable", name);
     }
 } // namespace
 
@@ -124,6 +74,14 @@ void InstallSystemDetection() {
             "SystemDetection: detector already loaded or unrecognized; keeping original");
         return;
     }
-    install(g_load_w, "LoadLibraryW", reinterpret_cast<void *>(&load_w));
-    install(g_load_a, "LoadLibraryA", reinterpret_cast<void *>(&load_a));
+    if (auto *call = game::addresses().detectorCall) {
+        resume = reinterpret_cast<uintptr_t>(call + 6);
+        auto hook = safetyhook::MidHook::create(call, redirect);
+        if (hook) {
+            detectorHook = std::move(*hook);
+            log::get()->debug("SystemDetection: hooked detector call");
+            return;
+        }
+    }
+    log::get()->warn("SystemDetection: detector call unavailable; keeping original");
 }

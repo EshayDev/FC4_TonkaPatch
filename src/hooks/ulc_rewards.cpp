@@ -1,8 +1,6 @@
 #include "hooks/ulc_rewards.hpp"
+#include "game/addresses.hpp"
 #include "logger.hpp"
-
-#include <Windows.h>
-#include <cstring>
 #include <safetyhook/mid_hook.hpp>
 #include <utility>
 
@@ -17,23 +15,10 @@ namespace {
     }
 
     bool install() {
-        auto base = reinterpret_cast<unsigned char *>(GetModuleHandleW(L"FC64.dll"));
-        if (!base)
+        auto *site = game::addresses().rewards;
+        if (!site)
             return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
-        if (nt->FileHeader.TimeDateStamp != 0x5c6150fe || nt->OptionalHeader.SizeOfImage != 0x376f000)
-            return false;
-
-        constexpr unsigned char expected[] = {
-            0x48, 0x8b, 0x87, 0x90, 0x00, 0x00, 0x00, // mov rax, [rdi+90h]
-            0x41, 0x85, 0xd1,                         // test r9d, edx
-            0x0f, 0x97, 0xc1,                         // seta cl
-            0x42, 0x88, 0x4c, 0x00, 0x10,             // mov [rax+r8+10h], cl
-        };
-        if (std::memcmp(base + 0x10d1858, expected, sizeof(expected)))
-            return false;
-        auto hook = safetyhook::MidHook::create(base + 0x10d1858, grantRewards);
+        auto hook = safetyhook::MidHook::create(site, grantRewards);
         if (!hook)
             return false;
         rewardHook = std::move(*hook);

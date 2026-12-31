@@ -27,6 +27,7 @@ include(cmake/deps/mINI.cmake)
 include(cmake/deps/spdlog.cmake)
 include(cmake/deps/dlss.cmake)
 include(cmake/deps/streamline.cmake)
+include(cmake/deps/loader.cmake)
 
 # ---- Generated version info -------------------------------------------------
 

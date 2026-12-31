@@ -6,7 +6,7 @@
 #include "log.h"
 
 #include <stddef.h>
-#include <string.h>
+#include "game/addresses.hpp"
 
 // The part of the game's video settings that we know.
 struct GameVideoSettings
@@ -25,56 +25,13 @@ static_assert(offsetof(GameVideoSettings, sub_resolution_enabled) == 0x60, "must
 static GameVideoSettings** game_settings;  // where the game keeps the address of its settings
 static bool searched;
 
-// Finds the settings by looking for the machine code that reads them:
-//     mov rdx, [address of the settings]
-//     ...
-//     cmp dword ptr [rdx+60h], 0
-//     mov r8d, [rdx+64h]
-//     mov r9d, [rdx+68h]
-// Searching, instead of using a fixed address, also works if an update moved the code.
 static void find_game_settings()
 {
     if (searched) return;
     searched = true;
-
-    BYTE* game = (BYTE*)GetModuleHandleA("FC64.dll");
-    if (!game) return;
-
-    static const BYTE READS_SUB_RESOLUTION[] = { 0x83, 0x7a, 0x60, 0x00, 0x44, 0x8b, 0x42, 0x64, 0x44, 0x8b, 0x4a, 0x68 };
-    const size_t LENGTH = sizeof READS_SUB_RESOLUTION;
-
-    auto* headers = (IMAGE_NT_HEADERS*)(game + ((IMAGE_DOS_HEADER*)game)->e_lfanew);
-    auto* section = IMAGE_FIRST_SECTION(headers);
-    BYTE* found = nullptr;
-    int times_found = 0;
-
-    for (int i = 0; i < headers->FileHeader.NumberOfSections; ++i, ++section)
-    {
-        if (memcmp(section->Name, ".text", 6) != 0) continue;  // ".text" is where the code is
-        BYTE* position = game + section->VirtualAddress;
-        if (section->Misc.VirtualSize < LENGTH) continue;
-        BYTE* end = position + section->Misc.VirtualSize - LENGTH + 1;
-        for (; position < end; ++position)
-        {
-            position = (BYTE*)memchr(position, READS_SUB_RESOLUTION[0], end - position);
-            if (!position) break;
-            if (memcmp(position, READS_SUB_RESOLUTION, LENGTH) == 0) { found = position; ++times_found; }
-        }
-    }
-
-    // Only trust a unique match. Then go back to the "mov rdx, [...]" in front of it. It
-    // stores the address as a distance from the next instruction.
-    if (times_found == 1)
-        for (BYTE* code = found - 7; code > found - 48; --code)
-            if (code[0] == 0x48 && code[1] == 0x8b && code[2] == 0x15)
-            {
-                const int distance = *(int*)(code + 3);
-                game_settings = (GameVideoSettings**)(code + 7 + distance);
-                break;
-            }
-
+    game_settings = reinterpret_cast<GameVideoSettings**>(game::addresses().videoSettings);
     if (game_settings) log_line("lower resolution: found the game's setting");
-    else log_line("lower resolution: not found in this version of the game (%d places)", times_found);
+    else log_line("lower resolution: not found in this version of the game");
 }
 
 bool low_resolution_is_possible()

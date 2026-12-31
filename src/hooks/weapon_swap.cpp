@@ -1,10 +1,10 @@
 #include "hooks/weapon_swap.hpp"
+#include "game/addresses.hpp"
 #include "logger.hpp"
 
 #include <Windows.h>
 #include <array>
 #include <cstdint>
-#include <cstring>
 #include <safetyhook/mid_hook.hpp>
 #include <utility>
 
@@ -22,7 +22,6 @@ namespace {
     thread_local std::array<Drop, 64> drops{};
     thread_local size_t nextDrop{};
     thread_local Restore restoring{};
-    uintptr_t base{};
 
     uint32_t roundsAt(uintptr_t address) {
         return *reinterpret_cast<const uint32_t *>(address);
@@ -53,7 +52,7 @@ namespace {
     void autoLoot(Context &ctx) {
         auto drop = findDrop(ctx.rdi);
         if (drop && drop->owner == ctx.rbp && drop->rounds == roundsAt(ctx.rdi + 0x134))
-            ctx.rip = base + 0xae7021; // Same exit as an empty pickup.
+            ctx.rip = reinterpret_cast<uintptr_t>(game::addresses().emptyPickup);
     }
 
     void beginPickup(Context &ctx) {
@@ -76,7 +75,7 @@ namespace {
         if (restoring.state == ctx.rax && restoring.rounds == static_cast<uint32_t>(ctx.rsi) &&
             static_cast<int32_t>(ctx.rbx) < static_cast<int32_t>(ctx.rsi) &&
             roundsAt(ctx.rax + 0x104) == 0 && GetTickCount64() <= restoring.deadline)
-            ctx.rip = base + 0xd94ae6;
+            ctx.rip = reinterpret_cast<uintptr_t>(game::addresses().capacityExit);
     }
 
     void endPickup(Context &ctx) {
@@ -85,34 +84,30 @@ namespace {
     }
 
     struct Site {
-        uintptr_t rva;
-        void (*callback)(Context &);
-        unsigned char expected[8];
+        unsigned char *game::Addresses::*address;
+        safetyhook::MidHookFn callback;
     };
     constexpr Site sites[] = {
-        {0xae9d50, resetPickup,   {0x48,0x89,0xae,0x34,0x01,0x00,0x00,0x89}},
-        {0xad9600, rememberDrop,  {0x44,0x89,0xbd,0x34,0x01,0x00,0x00,0xeb}},
-        {0xae6f22, autoLoot,      {0x83,0xbf,0x34,0x01,0x00,0x00,0x00,0x0f}},
-        {0xae71d3, beginPickup,   {0x8b,0x96,0x34,0x01,0x00,0x00,0x44,0x3b}},
-        {0xd94a49, checkCapacity, {0x3b,0xde,0x0f,0x8d,0x95,0x00,0x00,0x00}},
-        {0xd8ca09, endPickup,     {0x48,0x8b,0x57,0x68,0x44,0x38,0xba,0x04}},
+        {&game::Addresses::resetPickup, resetPickup},
+        {&game::Addresses::rememberDrop, rememberDrop},
+        {&game::Addresses::autoLoot, autoLoot},
+        {&game::Addresses::beginPickup, beginPickup},
+        {&game::Addresses::checkCapacity, checkCapacity},
+        {&game::Addresses::endPickup, endPickup},
     };
     std::array<safetyhook::MidHook, std::size(sites)> hooks;
 
     bool install() {
-        base = reinterpret_cast<uintptr_t>(GetModuleHandleW(L"FC64.dll"));
-        if (!base)
-            return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
-        if (nt->FileHeader.TimeDateStamp != 0x5c6150fe || nt->OptionalHeader.SizeOfImage != 0x376f000)
+        const auto &addresses = game::addresses();
+        if (!addresses.emptyPickup || !addresses.capacityExit)
             return false;
         for (const auto &site : sites)
-            if (std::memcmp(reinterpret_cast<const void *>(base + site.rva), site.expected, sizeof(site.expected)))
+            if (!(addresses.*site.address))
                 return false;
         decltype(hooks) pending;
         for (size_t i = 0; i < pending.size(); ++i) {
-            auto hook = safetyhook::MidHook::create(reinterpret_cast<void *>(base + sites[i].rva), sites[i].callback);
+            const auto &site = sites[i];
+            auto hook = safetyhook::MidHook::create(addresses.*site.address, site.callback);
             if (!hook)
                 return false;
             pending[i] = std::move(*hook);
